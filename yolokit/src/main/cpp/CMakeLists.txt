@@ -11,6 +11,7 @@ add_library(yolokit SHARED
     yolo_jni.cpp
     qnn_yolo.cpp
     qnn_jni.cpp
+    qnn_context.cpp
 )
 
 if(QNN_SDK_ROOT AND ANDROID_ABI STREQUAL "arm64-v8a")

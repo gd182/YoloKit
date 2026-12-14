@@ -1,0 +1,1 @@
+-keep class io.github.gd182.upscaler.internal.UpscaleNative { native <methods>; }

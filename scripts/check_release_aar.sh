@@ -4,9 +4,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AAR="${1:-$ROOT/yolokit/build/outputs/aar/yolokit-release.aar}"
 NDK="${2:-${ANDROID_NDK_HOME:-}}"
+qnn_check="${3:-}"
 
-if [[ ! -f "$AAR" || -z "$NDK" ]]; then
-    echo "Usage: bash scripts/check_release_aar.sh [release.aar] /path/to/android-ndk" >&2
+if [[ ! -f "$AAR" || -z "$NDK" || ( -n "$qnn_check" && "$qnn_check" != --require-qnn ) ]]; then
+    echo "Usage: bash scripts/check_release_aar.sh [release.aar] /path/to/android-ndk [--require-qnn]" >&2
     exit 1
 fi
 
@@ -24,11 +25,28 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/yolokit-aar-check.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-unzip -q "$AAR" 'jni/*/libyolokit.so' classes.jar -d "$TMP"
+unzip -Z1 "$AAR" > "$TMP/entries"
+if grep -Fxq 'jni/arm64-v8a/libyolokit_upscaler.so' "$TMP/entries"; then
+    package=io.github.gd182.upscaler
+    native_lib=libyolokit_upscaler.so
+    public_types=(Upscaler 'Upscaler$Companion' UpscaleModel UpscaleSource NcnnModel QnnModel
+        UpscaleOptions UpscaleBackend TensorLayout PixelFormat PixelRange ChannelOrder InputSize
+        Yuv420Frame YuvPlane YuvColorSpace YuvUpscaleResult)
+    EXPECTED_EXPORTS=JNI_OnLoad
+else
+    package=io.github.gd182.yolokit
+    native_lib=libyolokit.so
+    public_types=(Backend Detection ModelConfig 'ModelConfig$Builder' YoloKit 'YoloKit$Companion')
+    EXPECTED_EXPORTS=$'JNI_OnLoad\nJNI_OnUnload'
+fi
+if grep -Eq '^assets/.*\.(bin|onnx|param|pt|tflite)$|(^|/)libQnn[^/]*\.so$' "$TMP/entries"; then
+    echo "Unexpected model or Qualcomm runtime in the AAR" >&2
+    exit 1
+fi
+unzip -q "$AAR" "jni/*/$native_lib" classes.jar -d "$TMP"
 
-EXPECTED_EXPORTS="$(printf 'JNI_OnLoad\nJNI_OnUnload\n')"
 for abi in arm64-v8a armeabi-v7a x86_64; do
-    library="$TMP/jni/$abi/libyolokit.so"
+    library="$TMP/jni/$abi/$native_lib"
     [[ -f "$library" ]] || { echo "Missing ABI: $abi" >&2; exit 1; }
     exports="$("$LLVM_BIN/llvm-readelf" --dyn-syms --wide "$library" |
         awk '($5 == "GLOBAL" || $5 == "WEAK") && $6 == "DEFAULT" && $7 != "UND" { print $8 }' |
@@ -44,6 +62,14 @@ for abi in arm64-v8a armeabi-v7a x86_64; do
         exit 1
     fi
     "$LLVM_BIN/llvm-strings" "$library" > "$TMP/strings"
+    if [[ "$abi" == arm64-v8a && "$qnn_check" == --require-qnn ]]; then
+        if ! grep -Fxq 'QnnInterface_getProviders' "$TMP/strings" ||
+            ! grep -Fxq 'QnnSystemInterface_getProviders' "$TMP/strings"; then
+            echo "QNN support missing from arm64-v8a. Build with QAIRT via -Pqnn.sdk.dir=..." >&2
+            exit 1
+        fi
+        echo "$abi: QNN loader present"
+    fi
     if grep -Eq 'first input RGB:|first output:|output channel %d:|best anchor %d|avg over 90 frames:|model loaded, gpu=' "$TMP/strings"; then
         echo "Diagnostic strings remain in $abi" >&2
         exit 1
@@ -56,15 +82,16 @@ for abi in arm64-v8a armeabi-v7a x86_64; do
 done
 
 unzip -Z1 "$TMP/classes.jar" > "$TMP/classes"
-for type in Backend Detection ModelConfig 'ModelConfig$Builder' YoloKit 'YoloKit$Companion'; do
-    grep -Fxq "io/github/gd182/yolokit/$type.class" "$TMP/classes" ||
+package_path="$(printf '%s' "$package" | tr '.' '/')"
+for type in "${public_types[@]}"; do
+    grep -Fxq "$package_path/$type.class" "$TMP/classes" ||
         { echo "Missing public API class: $type" >&2; exit 1; }
 done
 
 check_jni_class() {
     local type="$1"
     local expected="$2"
-    javap -s -p -classpath "$TMP/classes.jar" "io.github.gd182.yolokit.internal.$type" |
+    javap -s -p -classpath "$TMP/classes.jar" "$package.internal.$type" |
         awk '/ native / {
             name = $0
             sub(/[(].*/, "", name)
@@ -79,6 +106,17 @@ check_jni_class() {
         exit 1
     fi
 }
+
+if [[ "$native_lib" == libyolokit_upscaler.so ]]; then
+    check_jni_class UpscaleNative 'isQnnBuilt ()Z
+loadNcnn (Landroid/content/res/AssetManager;[BZ[BZ[B[BIIZ)J
+loadQnn ([B[BZZI)J
+upscale (JLandroid/graphics/Bitmap;Landroid/graphics/Bitmap;IIIIIZZZZ)V
+upscaleYuv (J[Ljava/nio/ByteBuffer;[IIILandroid/graphics/Bitmap;Landroid/graphics/Bitmap;IIIIIZZ)V
+close (J)V'
+    echo "Upscaler public API classes and JNI method signatures OK"
+    exit 0
+fi
 
 check_jni_class NcnnNative 'nativeHasGpu ()Z
 nativeInitAsset (Landroid/content/res/AssetManager;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIZZZ)Z
@@ -95,4 +133,4 @@ nativeDescribe ()Ljava/lang/String;
 nativeRelease ()V
 nativeDetect (Landroid/graphics/Bitmap;FF)[F'
 
-echo "Public API classes and all 13 JNI method signatures OK"
+echo "YOLO public API classes and JNI method signatures OK"

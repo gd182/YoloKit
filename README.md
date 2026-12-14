@@ -1,6 +1,6 @@
 <h1 align="center">YoloKit</h1>
 
-<p align="center">YOLO object detection for Android.</p>
+<p align="center">YOLO object detection and neural image upscaling for Android.</p>
 
 <div align="center">
   <img src="https://skillicons.dev/icons?i=kotlin" height="40" alt="Kotlin logo" />
@@ -23,8 +23,10 @@ Hexagon NPU.
 
 The [YoloKitMobile camera app](https://github.com/gd182/YoloKitMobile) shows how
 to feed frames into the detector, draw results, switch models, and stop detection.
-Library releases will include an AAR without model weights. See
+Library releases include AARs without model weights. See
 [Releases](https://github.com/gd182/YoloKit/releases) for published versions.
+
+The [image upscaling module](docs/Upscaler.md) can run on its own or alongside the detector.
 
 ## Requirements
 
@@ -96,11 +98,6 @@ A local AAR does not carry Maven dependency metadata. For QNN, also declare
 `implementation("com.qualcomm.qti:qnn-runtime:2.50.0")`; the SDK used to
 build the AAR must match this version. An ncnn-only app can omit that dependency.
 When using the composite build, the runtime dependency is brought in by YoloKit.
-
-Release builds use R8 for internal JVM classes while keeping the public API
-and JNI bridge names. This does not obfuscate native code or model weights.
-Keep the generated `yolokit/build/outputs/mapping/release/mapping.txt` for
-interpreting release stack traces.
 
 See [AAR integration](docs/AAR.md) for native-library packaging, consumer
 rules, and selecting QNN models for different devices.
@@ -199,9 +196,6 @@ again on every load, including `start()`. JNI copies the data during loading,
 so allow for additional memory use. `stop()` unloads the native model but keeps
 the byte arrays with the configuration.
 
-YoloKit does not implement downloading, encryption, or key management. Your app
-supplies the bytes; encryption alone does not prevent extracting a running model.
-
 ## Model requirements
 
 This is an object detector: classification, segmentation, pose, and OBB outputs
@@ -245,7 +239,7 @@ The root must contain `include/QNN/QnnInterface.h`. You can also set
 Without the headers, QNN is not compiled in. To build explicitly without QNN:
 
 ```bash
-./gradlew -Pqnn.sdk.dir= :yolokit:assembleRelease
+./gradlew -Pqnn.sdk.dir= :yolokit:assembleRelease :upscaler:assembleRelease
 ```
 
 Keep the SDK headers, model-conversion tools, and Maven runtime at the same

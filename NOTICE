@@ -7,7 +7,7 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 This library bundles third-party components under their own licenses:
 
 * ncnn — https://github.com/Tencent/ncnn
-  Copyright (C) THL A29 Limited, a Tencent company. BSD 3-Clause License.
+  See LICENSE.ncnn for the upstream copyright and license text.
 
 * QNN runtime — com.qualcomm.qti:qnn-runtime (fetched at build time, not included
   in this repository). Qualcomm AI Stack License: use inside your own application

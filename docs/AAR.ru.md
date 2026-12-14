@@ -2,69 +2,64 @@
 
 [English](AAR.md) · **Русский**
 
-Релизы YoloKit будут содержать AAR без весов моделей. Опубликованные сборки
+Релизы YoloKit содержат AAR без весов моделей. Опубликованные сборки
 доступны в [Releases](https://github.com/gd182/YoloKit/releases).
 AAR также можно собрать из исходников по инструкции ниже.
 API и управление детектором описаны в [README библиотеки](../README.ru.md).
 
 ## Сборка
 
-Для поддержки QNN укажите путь к QAIRT 2.50.0 в `local.properties` библиотеки
-через `qnn.sdk.dir` или передайте Gradle
-`-Pqnn.sdk.dir=/path/to/QAIRT/2.50.0`.
-Без заголовков SDK нативная библиотека поддерживает только ncnn.
+Для сборки с QNN укажите каталог SDK QAIRT 2.50.0. В нём должен быть
+`include/QNN/QnnInterface.h`. Путь также можно задать через `qnn.sdk.dir`
+в `local.properties` или переменную окружения `QNN_SDK_ROOT`.
 
 ```bash
-./gradlew :yolokit:assembleRelease
+./gradlew "-Pqnn.sdk.dir=/path/to/QAIRT/2.50.0" \
+  :yolokit:assembleRelease :upscaler:assembleRelease
 ```
 
-Результат: `yolokit/build/outputs/aar/yolokit-release.aar`.
-
-В release-сборке R8 обрабатывает внутренние JVM-классы. Имена публичного API
-и двух классов JNI сохраняются. Обфускация не затрагивает C++-код, файлы моделей
-и нативные библиотеки Qualcomm.
-
-Сохраняйте `yolokit/build/outputs/mapping/release/mapping.txt` для каждого
-выпуска: он нужен для расшифровки стектрейсов. Приложению, которое подключает
-AAR, этот файл не требуется.
-
-## Защита release-сборки
-
-Нативные методы регистрируются через `RegisterNatives`. Библиотека экспортирует
-только `JNI_OnLoad` и `JNI_OnUnload`; внутренние C++-символы скрывает
-скрипт линковщика. Из release AAR удаляются отладочные символы.
-Подробные логи тензоров и времени обработки включаются только в debug-сборке;
-сообщения об ошибках остаются.
-
-R8 сохраняет публичный API и имена JNI-классов и методов, необходимые для
-регистрации. Остальные внутренние члены можно удалить или обфусцировать.
-Это усложняет анализ AAR, но не шифрует нативный код или файлы моделей.
-
-Для проверки собранного release AAR используйте скрипт. Нужны macOS или Linux,
-JDK и инструменты Android NDK:
+Для сборки только с ncnn передайте пустое значение:
 
 ```bash
+./gradlew -Pqnn.sdk.dir= :yolokit:assembleRelease :upscaler:assembleRelease
+```
+
+Оба варианта сохраняются по одним и тем же путям. Если нужны оба, скопируйте
+их в разные каталоги после сборки.
+
+- Детектор — `yolokit/build/outputs/aar/yolokit-release.aar`
+- Апскейлер — `upscaler/build/outputs/aar/upscaler-release.aar`
+
+AAR с поддержкой QNN содержит нативный загрузчик для `arm64-v8a`.
+Само приложение подключает `qnn-runtime:2.50.0` и добавляет в assets
+контекст HTP под своё устройство.
+
+## Проверка AAR
+
+Для проверки нужны macOS или Linux, JDK и инструменты Android NDK:
+
+```bash
+NDK=/path/to/android-ndk
 bash scripts/check_release_aar.sh \
-  yolokit/build/outputs/aar/yolokit-release.aar \
-  /path/to/android-ndk
+  yolokit/build/outputs/aar/yolokit-release.aar "$NDK" --require-qnn
+bash scripts/check_release_aar.sh \
+  upscaler/build/outputs/aar/upscaler-release.aar "$NDK" --require-qnn
 ```
 
-Проверяются все три ABI, экспортируемые символы, отладочные секции, строки
-диагностики, параметры линковщика, классы публичного API и сигнатуры JNI.
-Перед распространением версии с изменённым JNI также проверьте загрузку модели
-и распознавание на устройстве. Файлы R8 mapping и нативные библиотеки до удаления
-отладочных символов храните отдельно для диагностики; не прикладывайте их
-к публичному AAR.
+Для AAR только с ncnn опустите `--require-qnn`. Этот флаг проверяет наличие
+нативного загрузчика QNN в AAR. В приложении проверьте `Upscaler.backend`
+или запросите `UpscaleBackend.QNN`, чтобы увидеть ошибку загрузки напрямую.
 
 ## Подключение к приложению
 
-Положите AAR в `app/libs/yolokit-release.aar`.
-В репозиториях зависимостей Gradle должны быть `google()` и `mavenCentral()`.
-В `build.gradle.kts` модуля приложения добавьте:
+Положите нужные AAR в `app/libs/` и добавьте соответствующие зависимости в
+`app/build.gradle.kts`. Пример подключает оба модуля. В репозиториях Gradle
+должны быть `google()` и `mavenCentral()`.
 
 ```kotlin
 dependencies {
     implementation(files("libs/yolokit-release.aar"))
+    implementation(files("libs/upscaler-release.aar"))
     implementation("com.qualcomm.qti:qnn-runtime:2.50.0")
 }
 
@@ -91,8 +86,6 @@ Kotlin stdlib.
 `useLegacyPackaging = true` позволяет загрузить нативные библиотеки как
 распакованные файлы из `applicationInfo.nativeLibraryDir`.
 YoloKit добавляет этот каталог в `ADSP_LIBRARY_PATH` для загрузчика DSP.
-При включении R8 в приложении сохраните правила JNI, включённые в AAR;
-правило сохранения всего пакета не требуется.
 
 Для QNN объявите библиотеку доступа к DSP внутри элемента `<application>`
 манифеста приложения:
@@ -109,6 +102,12 @@ YoloKit добавляет этот каталог в `ADSP_LIBRARY_PATH` для
 Без объявления QNN может вернуть `loadRemoteSymbols failed` или ошибку
 `14001`, даже если файл контекста подходит устройству.
 Подробнее — в [документации манифеста Android](https://developer.android.com/guide/topics/manifest/uses-native-library-element).
+
+При необходимости проверьте, что библиотеки QNN попали в собранный APK:
+
+```bash
+unzip -l /path/to/app.apk 'lib/arm64-v8a/libQnnHtp*.so'
+```
 
 ## Разные архитектуры Hexagon
 
