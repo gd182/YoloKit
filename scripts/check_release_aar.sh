@@ -29,7 +29,8 @@ unzip -Z1 "$AAR" > "$TMP/entries"
 if grep -Fxq 'jni/arm64-v8a/libyolokit_upscaler.so' "$TMP/entries"; then
     package=io.github.gd182.upscaler
     native_lib=libyolokit_upscaler.so
-    public_types=(Upscaler 'Upscaler$Companion' UpscaleModel UpscaleSource NcnnModel QnnModel
+    public_types=(Upscaler 'Upscaler$Companion' UpscaleModel UpscaleSource 'UpscaleSource$Asset'
+        'UpscaleSource$LocalFile' NcnnModel QnnModel
         UpscaleOptions UpscaleBackend TensorLayout PixelFormat PixelRange ChannelOrder InputSize
         Yuv420Frame YuvPlane YuvColorSpace YuvUpscaleResult)
     EXPECTED_EXPORTS=JNI_OnLoad
